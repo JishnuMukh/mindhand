@@ -6,11 +6,11 @@ import math
 import numpy as np
 import pytest
 
-from gesture_controller.app import main, parse_args, rehearsal_report
-from gesture_controller.attention import FacingGate, yaw_from_matrix
-from gesture_controller.config import FacingConfig, LearningConfig, TimingConfig, VolumeConfig
-from gesture_controller.engine import ActionType, GestureEngine
-from gesture_controller.intent import HoldTuner
+from mindhand.app import main, parse_args, rehearsal_report
+from mindhand.attention import FacingGate, yaw_from_matrix
+from mindhand.config import FacingConfig, LearningConfig, TimingConfig, VolumeConfig
+from mindhand.engine import ActionType, GestureEngine
+from mindhand.intent import HoldTuner
 from tests.test_engine import BACK, DT, FIST, PALM, PEACE, at_level, kinds
 
 MUTE, UNMUTE, PLAY, VOL = (ActionType.MUTE, ActionType.UNMUTE, ActionType.PLAY_PAUSE,

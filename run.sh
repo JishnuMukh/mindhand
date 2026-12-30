@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch the gesture controller, setting up (or repairing) its environment first.
+# Launch Mindhand, setting up (or repairing) its environment first.
 #
 # Every step is safe to re-run after an interruption or failure:
 #   * the virtual environment is recreated if its interpreter is missing or broken;
@@ -13,7 +13,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# Keep in sync with gesture_controller/config.py (a test checks this).
+# Keep in sync with mindhand/config.py (a test checks this).
 MODEL_URL="https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
 MODEL_SHA256="fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
 MODEL_PATH="models/hand_landmarker.task"

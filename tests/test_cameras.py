@@ -1,7 +1,7 @@
 import json
 from unittest import mock
 
-from gesture_controller import cameras
+from mindhand import cameras
 
 PROFILE = json.dumps({"SPCameraDataType": [
     {"_name": "MacBook Pro Camera", "spcamera_unique-id": "6C707041-05AC-0011-0009-000000000001"},

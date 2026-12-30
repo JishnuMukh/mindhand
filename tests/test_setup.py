@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from gesture_controller import config
+from mindhand import config
 
 ROOT = Path(__file__).resolve().parent.parent
 RUN_SH = ROOT / "run.sh"
@@ -85,7 +85,7 @@ def test_requirements_are_exactly_pinned_and_consistent_with_constraints():
     ("user_data/learned.json", True),
     (".env.example", False), ("config.example.toml", False), ("secrets.sample.yaml", False),
     ("run.sh", False), ("requirements.txt", False), ("constraints.txt", False),
-    ("gesture_controller/config.py", False), ("tests/test_setup.py", False),
+    ("mindhand/config.py", False), ("tests/test_setup.py", False),
 ])
 def test_gitignore(path, ignored):
     res = subprocess.run(["git", "check-ignore", "-q", "--no-index", path], cwd=ROOT)

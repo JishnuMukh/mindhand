@@ -13,8 +13,8 @@ import mediapipe as mp  # noqa: E402
 import numpy as np  # noqa: E402
 from mediapipe.tasks.python import BaseOptions, vision  # noqa: E402
 
-from gesture_controller.config import DEFAULT_MODEL_PATH, GestureThresholds  # noqa: E402
-from gesture_controller.gestures import analyze_hand  # noqa: E402
+from mindhand.config import DEFAULT_MODEL_PATH, GestureThresholds  # noqa: E402
+from mindhand.gestures import analyze_hand  # noqa: E402
 
 
 def main(paths: list[str]) -> int:

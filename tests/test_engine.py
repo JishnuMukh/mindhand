@@ -1,9 +1,9 @@
 import numpy as np
 
-from gesture_controller.config import GestureThresholds, TimingConfig, VolumeConfig
-from gesture_controller.engine import ActionType, GestureEngine
-from gesture_controller.gestures import HandFeatures, Pose, analyze_hand
-from gesture_controller.smoothing import OneEuroFilter, VolumeSmoother, map_ratio_to_volume
+from mindhand.config import GestureThresholds, TimingConfig, VolumeConfig
+from mindhand.engine import ActionType, GestureEngine
+from mindhand.gestures import HandFeatures, Pose, analyze_hand
+from mindhand.smoothing import OneEuroFilter, VolumeSmoother, map_ratio_to_volume
 from tests.synthetic_hand import CURLED, make_hand, pinch_hand
 from tests.test_gestures import image_of
 

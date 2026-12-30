@@ -21,8 +21,8 @@ from .macos import MacController
 from .overlay import Overlay
 from .tracker import HandTracker
 
-log = logging.getLogger("gesture_controller")
-WINDOW = "Hand Gesture Controller"
+log = logging.getLogger("mindhand")
+WINDOW = "Mindhand"
 ACTION_NAMES = {ActionType.PLAY_PAUSE: "Play/Pause", ActionType.MUTE: "Mute",
                 ActionType.UNMUTE: "Unmute", ActionType.SET_VOLUME: "Volume pinch"}
 
@@ -216,7 +216,7 @@ def rehearsal_report(tuner: HoldTuner, engine: GestureEngine, seconds: float) ->
 
 
 def parse_args(argv: list[str] | None = None) -> AppConfig:
-    p = argparse.ArgumentParser(description="Control macOS volume and media with hand gestures.")
+    p = argparse.ArgumentParser(prog="mindhand", description="Control macOS volume and media with hand gestures.")
     p.add_argument("--camera", type=int, help="camera index (overrides --camera-name)")
     p.add_argument("--camera-name",
                    help="use the camera whose name contains this text (default: the built-in "

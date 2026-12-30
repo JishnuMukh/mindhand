@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from gesture_controller.config import GestureThresholds
-from gesture_controller.gestures import Pose, analyze_hand, palm_facing
+from mindhand.config import GestureThresholds
+from mindhand.gestures import Pose, analyze_hand, palm_facing
 from tests.synthetic_hand import CURLED, HALF, make_hand, pinch_hand, random_rotation
 
 TH = GestureThresholds()

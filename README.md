@@ -1,4 +1,6 @@
-# Hand Gesture Controller for macOS
+# Mindhand
+
+**Hand gestures for your Mac that know when you mean it.**
 
 Control your Mac's volume, mute and music with hand gestures in front of the
 built-in webcam. Built with Python, OpenCV and MediaPipe.
@@ -47,11 +49,11 @@ way.
 From Terminal:
 
 ```bash
-cd hand-gesture-controller
+cd mindhand
 ./run.sh
 ```
 
-Or double-click **`Launch Gesture Controller.command`** in Finder.
+Or double-click **`Launch Mindhand.command`** in Finder.
 
 On first run, `run.sh` does three things:
 1. creates a `.venv` virtual environment;
@@ -210,18 +212,18 @@ ignored by git. `--forget` clears it and `--no-learn` turns learning off.
 
 `./run.sh --setup-only` is handled by `run.sh` itself; every other option is
 passed through to the app. Every threshold and timing value is in
-`gesture_controller/config.py`.
+`mindhand/config.py`.
 
 ## Project layout
 
 ```text
 main.py                       entry point
 run.sh                        sets up / repairs .venv + model, then launches
-Launch Gesture Controller.command   double-clickable launcher
+Launch Mindhand.command   double-clickable launcher
 requirements.txt              direct dependencies (pinned)
 constraints.txt               full tested dependency set (pinned)
 requirements-dev.txt          test dependencies (pinned)
-gesture_controller/
+mindhand/
   config.py      all tunables (thresholds, timings, smoothing) + pinned model URL/SHA-256
   cameras.py     find the built-in camera's OpenCV index by name
   tracker.py     MediaPipe HandLandmarker wrapper (VIDEO mode)
@@ -341,7 +343,7 @@ repeat was learned from, and rehearsal reported and tuned out its triggers.
 * the **other hand**, and other people's hands;
 * poor or back lighting;
 * external webcams, and Macs other than the one above;
-* double-clicking **`Launch Gesture Controller.command`** in Finder (live
+* double-clicking **`Launch Mindhand.command`** in Finder (live
   sessions started the app from Terminal);
 * the camera-name fallback when there's no built-in camera;
 * the 30 s wait for the first-run camera permission prompt (it never ran
