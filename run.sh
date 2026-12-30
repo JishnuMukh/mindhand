@@ -5,7 +5,7 @@
 #   * the virtual environment is recreated if its interpreter is missing or broken;
 #   * dependencies are (re)installed until an install completes, and again
 #     whenever requirements.txt or constraints.txt change;
-#   * the model is downloaded to a temporary file, checked against a pinned
+#   * each model is downloaded to a temporary file, checked against a pinned
 #     SHA-256 and only then moved into place; a corrupt copy is replaced.
 #
 # Usage: ./run.sh [--setup-only] [app options...]
@@ -17,6 +17,9 @@ cd "$(dirname "$0")"
 MODEL_URL="https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
 MODEL_SHA256="fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
 MODEL_PATH="models/hand_landmarker.task"
+FACE_MODEL_URL="https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+FACE_MODEL_SHA256="64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+FACE_MODEL_PATH="models/face_landmarker.task"
 MIN_PYTHON="3.12"
 
 VENV=".venv"
@@ -72,24 +75,27 @@ if [ "$want" != "$have" ]; then
   echo "$want" > "$STAMP"
 fi
 
-# ------------------------------------------------------------------------- model
-if [ -f "$MODEL_PATH" ] && [ "$(sha256 "$MODEL_PATH")" != "$MODEL_SHA256" ]; then
-  echo "Existing hand model does not match the pinned checksum; downloading it again..."
-  rm -f "$MODEL_PATH"
-fi
-if [ ! -f "$MODEL_PATH" ]; then
-  echo "Downloading MediaPipe hand landmark model..."
-  mkdir -p "$(dirname "$MODEL_PATH")"
-  tmp="$MODEL_PATH.part"
-  rm -f "$tmp"
-  curl -fL --retry 2 -o "$tmp" "$MODEL_URL" || { rm -f "$tmp"; die "model download failed; run ./run.sh again to retry."; }
-  got="$(sha256 "$tmp")"
-  if [ "$got" != "$MODEL_SHA256" ]; then
-    rm -f "$tmp"
-    die "downloaded model has SHA-256 $got, expected $MODEL_SHA256. Not using it."
+# ------------------------------------------------------------------------- models
+fetch_model() {  # fetch_model <description> <path> <url> <sha256>
+  local what="$1" path="$2" url="$3" want_sha="$4" tmp="$2.part" got
+  if [ -f "$path" ]; then
+    [ "$(sha256 "$path")" = "$want_sha" ] && return 0
+    echo "Existing $what model does not match the pinned checksum; downloading it again..."
+    rm -f "$path"
   fi
-  mv -f "$tmp" "$MODEL_PATH"
-fi
+  echo "Downloading MediaPipe $what model..."
+  mkdir -p "$(dirname "$path")"
+  rm -f "$tmp"
+  curl -fL --retry 2 -o "$tmp" "$url" || { rm -f "$tmp"; die "$what model download failed; run ./run.sh again to retry."; }
+  got="$(sha256 "$tmp")"
+  if [ "$got" != "$want_sha" ]; then
+    rm -f "$tmp"
+    die "downloaded $what model has SHA-256 $got, expected $want_sha. Not using it."
+  fi
+  mv -f "$tmp" "$path"
+}
+fetch_model hand "$MODEL_PATH" "$MODEL_URL" "$MODEL_SHA256"
+fetch_model face "$FACE_MODEL_PATH" "$FACE_MODEL_URL" "$FACE_MODEL_SHA256"
 
 if [ "$setup_only" = "1" ]; then
   echo "Setup complete."

@@ -90,15 +90,20 @@ class Overlay:
     def __init__(self, dry_run: bool = False) -> None:
         self.dry_run = dry_run
         self.toast: Toast | None = None
+        self.note: Toast | None = None   # what was just learned, shown below the toast
         self.show_help = True
 
     def notify(self, text: str) -> None:
         self.toast = Toast(text, time.monotonic())
 
+    def notify_learned(self, text: str) -> None:
+        self.note = Toast(text, time.monotonic(), duration=4.0)
+
     # ------------------------------------------------------------------ render
     def render(self, frame: np.ndarray, hand: HandObservation | None, out: EngineOutput,
                engine: GestureEngine, system: SystemState, fps: float,
-               controls_enabled: bool) -> np.ndarray:
+               controls_enabled: bool, facing: bool | None = None,
+               rehearsing: bool = False) -> np.ndarray:
         img = frame
         H, W = img.shape[:2]
         now = time.monotonic()
@@ -113,10 +118,13 @@ class Overlay:
         self._draw_gesture_panel(img, out, hand, scale)
         self._draw_volume_bar(img, out, system, scale)
         self._draw_cooldowns(img, engine, now, scale)
-        self._draw_footer(img, fps, controls_enabled, scale)
+        self._draw_footer(img, fps, controls_enabled, facing, rehearsing, scale)
         if self.show_help:
             self._draw_help(img, scale)
-        self._draw_toast(img, now, scale)
+        if self.toast is not None and not self._draw_toast(img, self.toast, now, 70, 0.9, scale):
+            self.toast = None
+        if self.note is not None and not self._draw_toast(img, self.note, now, 128, 0.6, scale):
+            self.note = None
         return img
 
     def _draw_skeleton(self, img, pts, s):
@@ -163,6 +171,8 @@ class Overlay:
             sub = GESTURE_HINTS.get(out.pose, "")
             if out.pose == Pose.PINCH:
                 sub = "Hold still to start volume control"
+            if out.facing_away:
+                sub, colour = "Ignored: you are facing away", GREY
             if out.blocked_by_cooldown:
                 sub += "  (cooling down)"
         _text(img, "GESTURE", (x + int(14 * s), y + int(28 * s)), 0.5 * s, GREY)
@@ -218,7 +228,7 @@ class Overlay:
         for label, action in (("Play/Pause", ActionType.PLAY_PAUSE), ("Mute", ActionType.MUTE),
                               ("Unmute", ActionType.UNMUTE)):
             remaining = engine.cooldown_remaining(action, now)
-            w = int(170 * s)
+            w = int(215 * s)
             _panel(img, x, y, w, int(30 * s), 0.5)
             if remaining > 0:
                 frac = remaining / max(engine.t.action_cooldown_s, 1e-6)
@@ -227,21 +237,27 @@ class Overlay:
                 status, colour = f"{remaining:.1f}s", RED
             else:
                 status, colour = "ready", GREEN
+            if engine.tuner is not None and engine.tuner.is_learned(action):
+                label += f" {engine.hold_for(action):.2f}s"   # learned hold time
             _text(img, label, (x + int(8 * s), y + int(20 * s)), 0.48 * s, WHITE)
             _text(img, status, (x + w - int(56 * s), y + int(20 * s)), 0.48 * s, colour)
             y += int(36 * s)
 
-    def _draw_footer(self, img, fps, enabled, s):
+    def _draw_footer(self, img, fps, enabled, facing, rehearsing, s):
         H, W = img.shape[:2]
         _panel(img, 0, H - int(32 * s), W, int(32 * s), 0.55)
         txt = f"{fps:4.1f} FPS"
-        if self.dry_run:
+        if rehearsing:
+            txt += "   REHEARSAL: work normally, make no gestures"
+        elif self.dry_run:
             txt += "   DRY RUN (no system changes)"
+        if facing is not None:
+            txt += "   FACING" if facing else "   FACING AWAY (gestures ignored)"
         if not enabled:
             txt += "   CONTROLS PAUSED (space to resume)"
         _text(img, txt, (int(12 * s), H - int(10 * s)), 0.5 * s, AMBER if not enabled else WHITE)
-        keys = "q quit   space pause   h help"
-        _text(img, keys, (W - int(290 * s), H - int(10 * s)), 0.5 * s, GREY)
+        keys = "q quit   space pause   f facing   h help"
+        _text(img, keys, (W - int(380 * s), H - int(10 * s)), 0.5 * s, GREY)
 
     def _draw_help(self, img, s):
         H, W = img.shape[:2]
@@ -253,17 +269,16 @@ class Overlay:
         for i, line in enumerate(lines):
             _text(img, line, (x + int(10 * s), y + int(22 * s) + i * int(24 * s)), 0.5 * s, WHITE)
 
-    def _draw_toast(self, img, now, s):
-        if self.toast is None:
-            return
-        age = now - self.toast.at
-        if age > self.toast.duration:
-            self.toast = None
-            return
+    def _draw_toast(self, img, toast: Toast, now, top, size, s) -> bool:
+        """Draw a fading message; return False once it has expired."""
+        age = now - toast.at
+        if age > toast.duration:
+            return False
         H, W = img.shape[:2]
-        alpha = 0.75 if age < self.toast.duration - 0.4 else 0.75 * (self.toast.duration - age) / 0.4
-        (tw, th), _ = cv2.getTextSize(self.toast.text, FONT, 0.9 * s, 2)
-        x, y = (W - tw) // 2, int(70 * s)
+        alpha = 0.75 if age < toast.duration - 0.4 else 0.75 * (toast.duration - age) / 0.4
+        (tw, th), _ = cv2.getTextSize(toast.text, FONT, size * s, 2)
+        x, y = (W - tw) // 2, int(top * s)
         _panel(img, x - int(20 * s), y - th - int(16 * s), tw + int(40 * s), th + int(32 * s),
                alpha, (60, 60, 60))
-        _text(img, self.toast.text, (x, y), 0.9 * s, WHITE, 2)
+        _text(img, toast.text, (x, y), size * s, WHITE, 2)
+        return True

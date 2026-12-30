@@ -19,6 +19,14 @@ MODEL_URL = (
     "hand_landmarker/float16/1/hand_landmarker.task"
 )
 MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
+DEFAULT_FACE_MODEL_PATH = PROJECT_ROOT / "models" / "face_landmarker.task"
+FACE_MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/face_landmarker/"
+    "face_landmarker/float16/1/face_landmarker.task"
+)
+FACE_MODEL_SHA256 = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+# Learned hold times. Local only, ignored by git, safe to delete.
+LEARNED_PATH = PROJECT_ROOT / "user_data" / "learned.json"
 
 
 @dataclass
@@ -76,6 +84,26 @@ class VolumeConfig:
 
 
 @dataclass
+class LearningConfig:
+    enabled: bool = True
+    regret_window_s: float = 4.0       # reversing an action this soon marks it as a mistake
+    mistake_factor: float = 1.5        # each mistake makes that gesture's hold this much longer
+    success_decay: float = 0.85        # each success keeps this share of the extra hold
+    max_factor: float = 3.0            # hold time never exceeds this multiple of the default
+    path: Path | None = LEARNED_PATH
+
+
+@dataclass
+class FacingConfig:
+    enabled: bool = False              # --facing, or press f in the window
+    model_path: Path = DEFAULT_FACE_MODEL_PATH
+    away_yaw_deg: float = 40.0         # head turned further than this = facing away
+    return_yaw_deg: float = 30.0       # must come back inside this to count as facing
+    forget_s: float = 20.0             # no face for this long: accept gestures again
+    sample_interval_s: float = 0.2
+
+
+@dataclass
 class CameraConfig:
     index: int | None = None           # explicit OpenCV index; overrides name
     name: str | None = None            # substring of the camera name; None = built-in
@@ -99,6 +127,9 @@ class AppConfig:
     thresholds: GestureThresholds = field(default_factory=GestureThresholds)
     timing: TimingConfig = field(default_factory=TimingConfig)
     volume: VolumeConfig = field(default_factory=VolumeConfig)
+    learning: LearningConfig = field(default_factory=LearningConfig)
+    facing: FacingConfig = field(default_factory=FacingConfig)
+    rehearse: bool = False             # dry run in which every trigger counts as a mistake
     dry_run: bool = False
     show_window: bool = True
     max_seconds: float | None = None

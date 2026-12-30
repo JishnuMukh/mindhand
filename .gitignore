@@ -16,6 +16,9 @@ dist/
 # --- Downloaded automatically by run.sh (pinned URL + SHA-256)
 models/
 
+# --- Learned hold times (personal to each user)
+user_data/
+
 # --- Local debugging output (--snapshot-dir)
 snapshots/
 

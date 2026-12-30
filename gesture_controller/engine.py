@@ -21,10 +21,14 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from .config import TimingConfig, VolumeConfig
 from .gestures import HandFeatures, Pose
 from .smoothing import OneEuroFilter, VolumeSmoother
+
+if TYPE_CHECKING:
+    from .intent import HoldTuner
 
 
 class ActionType(str, Enum):
@@ -63,6 +67,8 @@ class EngineOutput:
     hold_progress: float = 0.0            # 0..1 while holding a discrete gesture
     pending: Pose | None = None           # discrete gesture currently being held
     blocked_by_cooldown: bool = False
+    facing_away: bool = False             # gestures ignored: the user is facing away
+    corrected: ActionType | None = None   # an earlier action this frame showed to be a mistake
     pinch_ratio: float | None = None
     target_volume: float | None = None    # raw mapped level
     smoothed_volume: float | None = None
@@ -70,8 +76,10 @@ class EngineOutput:
 
 
 class GestureEngine:
-    def __init__(self, timing: TimingConfig, volume: VolumeConfig) -> None:
+    def __init__(self, timing: TimingConfig, volume: VolumeConfig,
+                 tuner: HoldTuner | None = None) -> None:
         self.t = timing
+        self.tuner = tuner
         self.v = volume
         self.smoother = VolumeSmoother(volume.max_rate_per_s)
         self.target_filter = OneEuroFilter(volume.filter_min_cutoff_hz, volume.filter_beta)
@@ -97,10 +105,18 @@ class GestureEngine:
         glob = self.t.global_cooldown_s - (now - self._last_any_fire)
         return max(0.0, per, glob)
 
-    def update(self, feat: HandFeatures | None, now: float,
-               current_volume: float | None) -> EngineOutput:
+    def hold_for(self, action: ActionType) -> float:
+        """How long this gesture must currently be held before it fires."""
+        if self.tuner is not None:
+            return self.tuner.hold(action)
+        return self.t.volume_engage_s if action is ActionType.SET_VOLUME else self.t.hold_s
+
+    def update(self, feat: HandFeatures | None, now: float, current_volume: float | None,
+               muted: bool | None = None, facing: bool = True) -> EngineOutput:
         pose = feat.pose if feat else Pose.NONE
         out = EngineOutput(pose=pose)
+        if self.tuner is not None:
+            out.corrected = self.tuner.observe(now, muted)
 
         if self._engaged:
             self._update_volume_mode(feat, now, out)
@@ -109,9 +125,16 @@ class GestureEngine:
                 self._presses.clear()
                 return out
 
+        if not facing:
+            # Drop half-finished holds too, so turning back needs a fresh gesture.
+            out.facing_away = True
+            self._presses.clear()
+            self._l_since = None
+            return out
+
         self._update_engagement(feat, now, current_volume, out)
         if not self._engaged:
-            self._update_discrete(pose, now, out)
+            self._update_discrete(pose, now, out, muted)
         return out
 
     # ----------------------------------------------------------------- volume
@@ -123,10 +146,13 @@ class GestureEngine:
         if self._l_since is None:
             self._l_since = now
         held = now - self._l_since
-        out.engage_progress = min(1.0, held / self.t.volume_engage_s) if self.t.volume_engage_s else 1.0
+        need = self.hold_for(ActionType.SET_VOLUME)
+        out.engage_progress = min(1.0, held / need) if need else 1.0
         out.pinch_ratio = feat.pinch_ratio
-        if held >= self.t.volume_engage_s:
+        if held >= need:
             self._engaged = True
+            if self.tuner is not None:
+                self.tuner.on_fire(ActionType.SET_VOLUME, now, None)
             self._fail_since = None
             self.target_filter.reset()
             hand = self.target_filter(self._hand_level(feat), now)
@@ -222,7 +248,8 @@ class GestureEngine:
         return min(100.0, max(0.0, v0 + self.v.volume_gain * (hand - h0)))
 
     # --------------------------------------------------------------- discrete
-    def _update_discrete(self, pose: Pose, now: float, out: EngineOutput) -> None:
+    def _update_discrete(self, pose: Pose, now: float, out: EngineOutput,
+                         muted: bool | None = None) -> None:
         # Forget presses whose gesture has been absent longer than the gap.
         for g in list(self._presses):
             if g != pose and now - self._presses[g].last_seen > self.t.release_gap_s:
@@ -238,8 +265,9 @@ class GestureEngine:
 
         out.pending = pose
         held = now - press.start
-        out.hold_progress = 1.0 if press.fired else min(1.0, held / self.t.hold_s if self.t.hold_s else 1.0)
-        if press.fired or held < self.t.hold_s:
+        need = self.hold_for(action)
+        out.hold_progress = 1.0 if press.fired else min(1.0, held / need if need else 1.0)
+        if press.fired or held < need:
             return
         if self.cooldown_remaining(action, now) > 0:
             out.blocked_by_cooldown = True
@@ -247,4 +275,6 @@ class GestureEngine:
         press.fired = True
         self._last_fire[action] = now
         self._last_any_fire = now
+        if self.tuner is not None:
+            out.corrected = self.tuner.on_fire(action, now, muted) or out.corrected
         out.actions.append(Action(action))

@@ -119,6 +119,7 @@ class MacController:
         self.dry_run = dry_run
         self.on_message = on_message or (lambda msg: None)
         self.state = SystemState()
+        self.playback_failures = 0     # play/pause requests that did nothing
         self._lock = threading.Condition()
         self._pending_volume: int | None = None
         self._commands: deque[str] = deque()
@@ -214,7 +215,13 @@ class MacController:
         self.on_message(msg)
 
     def _do_play_pause(self) -> None:
-        msg = "Play/Pause (dry run)" if self.dry_run else play_pause(self.players)
+        try:
+            msg = "Play/Pause (dry run)" if self.dry_run else play_pause(self.players)
+        except AppleScriptError:
+            self.playback_failures += 1
+            raise
+        if msg.startswith("No media player"):
+            self.playback_failures += 1
         log.info("ACTION play_pause -> %s", msg)
         self.on_message(msg)
 

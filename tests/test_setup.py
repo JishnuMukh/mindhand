@@ -37,17 +37,22 @@ def _shell_var(name: str) -> str:
 
 # ------------------------------------------------------------- pinned versions
 def test_model_pin_is_identical_in_run_sh_and_config():
-    assert _shell_var("MODEL_URL") == config.MODEL_URL
-    assert _shell_var("MODEL_SHA256") == config.MODEL_SHA256
-    assert "/latest/" not in config.MODEL_URL
-    assert re.fullmatch(r"[0-9a-f]{64}", config.MODEL_SHA256)
+    for prefix in ("", "FACE_"):
+        url, sha = getattr(config, prefix + "MODEL_URL"), getattr(config, prefix + "MODEL_SHA256")
+        assert _shell_var(prefix + "MODEL_URL") == url
+        assert _shell_var(prefix + "MODEL_SHA256") == sha
+        assert "/latest/" not in url
+        assert re.fullmatch(r"[0-9a-f]{64}", sha)
 
 
-def test_downloaded_model_matches_pinned_checksum():
-    model = config.DEFAULT_MODEL_PATH
+@pytest.mark.parametrize("model, sha", [
+    (config.DEFAULT_MODEL_PATH, config.MODEL_SHA256),
+    (config.DEFAULT_FACE_MODEL_PATH, config.FACE_MODEL_SHA256),
+])
+def test_downloaded_model_matches_pinned_checksum(model, sha):
     if not model.is_file():
         pytest.skip("model not downloaded yet (run ./run.sh --setup-only)")
-    assert hashlib.sha256(model.read_bytes()).hexdigest() == config.MODEL_SHA256
+    assert hashlib.sha256(model.read_bytes()).hexdigest() == sha
 
 
 def _pins(path: Path) -> dict[str, str]:
@@ -77,6 +82,7 @@ def test_requirements_are_exactly_pinned_and_consistent_with_constraints():
     ("id_ed25519", True), ("server.pem", True), ("signing.key", True),
     ("credentials.json", True), ("client_secret.json", True), ("secrets.yaml", True),
     ("models/hand_landmarker.task", True), (".venv/bin/python", True),
+    ("user_data/learned.json", True),
     (".env.example", False), ("config.example.toml", False), ("secrets.sample.yaml", False),
     ("run.sh", False), ("requirements.txt", False), ("constraints.txt", False),
     ("gesture_controller/config.py", False), ("tests/test_setup.py", False),
@@ -108,7 +114,7 @@ class Project:
         self.dir.mkdir()
         script = RUN_SH.read_text()
         sha = hashlib.sha256(GOOD_MODEL).hexdigest()
-        script = re.sub(r'^MODEL_SHA256=".*"$', f'MODEL_SHA256="{sha}"', script, flags=re.M)
+        script = re.sub(r'^(FACE_)?MODEL_SHA256=".*"$', rf'\g<1>MODEL_SHA256="{sha}"', script, flags=re.M)
         (self.dir / "run.sh").write_text(script)
         (self.dir / "run.sh").chmod(0o755)
         self.set_requirements("# nothing to install in tests\n")
@@ -158,7 +164,8 @@ def test_fresh_setup_then_launch_passes_arguments(project):
     assert "Setup complete." in res.stdout
     assert project.stamp.is_file()
     assert project.model.read_bytes() == GOOD_MODEL
-    assert not project.model.with_suffix(".task.part").exists()
+    assert (project.dir / "models" / "face_landmarker.task").read_bytes() == GOOD_MODEL
+    assert not list((project.dir / "models").glob("*.part"))
 
     _ok(res := project.run("--dry-run", "-v"))
     assert "Installing dependencies" not in res.stdout      # nothing to redo

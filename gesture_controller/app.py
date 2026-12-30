@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import sys
 import time
@@ -10,16 +11,20 @@ from pathlib import Path
 
 import cv2
 
+from .attention import FaceTracker
 from .cameras import list_cameras, resolve_camera
-from .config import AppConfig
+from .config import LEARNED_PATH, AppConfig
 from .engine import ActionType, GestureEngine
 from .gestures import POSE_LABELS, analyze_hand
+from .intent import HoldTuner
 from .macos import MacController
 from .overlay import Overlay
 from .tracker import HandTracker
 
 log = logging.getLogger("gesture_controller")
 WINDOW = "Hand Gesture Controller"
+ACTION_NAMES = {ActionType.PLAY_PAUSE: "Play/Pause", ActionType.MUTE: "Mute",
+                ActionType.UNMUTE: "Unmute", ActionType.SET_VOLUME: "Volume pinch"}
 
 
 def open_camera(index: int, width: int, height: int,
@@ -58,7 +63,11 @@ def open_camera(index: int, width: int, height: int,
 def run(cfg: AppConfig) -> int:
     overlay = Overlay(dry_run=cfg.dry_run)
     controller = MacController(cfg.players, dry_run=cfg.dry_run, on_message=overlay.notify)
-    engine = GestureEngine(cfg.timing, cfg.volume)
+    tuner = (HoldTuner(cfg.timing, cfg.learning, cfg.learning.path, rehearsing=cfg.rehearse)
+             if cfg.learning.enabled else None)
+    engine = GestureEngine(cfg.timing, cfg.volume, tuner)
+    # Loading the face model up front keeps the f key instant and reports a missing model now.
+    face = FaceTracker(cfg.facing) if cfg.facing.enabled else None
 
     cam_index, cam_name = resolve_camera(cfg.camera.index, cfg.camera.name)
     cap = open_camera(cam_index, cfg.camera.width, cfg.camera.height)
@@ -74,6 +83,7 @@ def run(cfg: AppConfig) -> int:
         cv2.resizeWindow(WINDOW, min(w, 1280), min(h, 720))
 
     controls_enabled = True
+    playback_failures = 0
     last_pose = None
     was_volume_mode = False
     snap_events: list[str] = []
@@ -102,7 +112,17 @@ def run(cfg: AppConfig) -> int:
                 hand = tracker.process(frame, int((now - t_start) * 1000))
                 feat = (analyze_hand(hand.world_points, cfg.thresholds, hand.image_points,
                                      hand.handedness) if hand else None)
-                out = engine.update(feat, now, controller.state.volume)
+                ms = int((now - t_start) * 1000)
+                facing = face.update(frame, now, ms) if face is not None else True
+                if tuner is not None and controller.playback_failures != playback_failures:
+                    playback_failures = controller.playback_failures
+                    tuner.forget_trial()
+                # While control is paused nothing may fire, so nothing may be learned either.
+                out = engine.update(feat if controls_enabled else None, now,
+                                    controller.state.volume, controller.state.muted, facing)
+                if out.corrected is not None and not cfg.rehearse:
+                    overlay.notify_learned(f"Noted. {ACTION_NAMES[out.corrected]} now needs "
+                                           f"a {engine.hold_for(out.corrected):.2f} s hold")
 
                 if out.pose != last_pose:
                     log.debug("pose: %s", POSE_LABELS.get(out.pose, out.pose))
@@ -115,8 +135,6 @@ def run(cfg: AppConfig) -> int:
                     was_volume_mode = out.volume_mode
 
                 for action in out.actions:
-                    if not controls_enabled:
-                        continue
                     if action.type is ActionType.SET_VOLUME:
                         controller.set_volume(action.value or 0)
                     elif action.type is ActionType.MUTE:
@@ -137,7 +155,8 @@ def run(cfg: AppConfig) -> int:
                     fps = frames / (now - fps_t0)
                     frames, fps_t0 = 0, now
 
-                overlay.render(frame, hand, out, engine, controller.state, fps, controls_enabled)
+                overlay.render(frame, hand, out, engine, controller.state, fps, controls_enabled,
+                               None if face is None else facing, cfg.rehearse)
                 if cfg.snapshot_dir is not None and snap_events:
                     name = f"{now - t_start:06.2f}s_{'_'.join(snap_events)}.jpg"
                     cv2.imwrite(str(cfg.snapshot_dir / name), frame)
@@ -152,6 +171,18 @@ def run(cfg: AppConfig) -> int:
                         overlay.notify("Controls " + ("resumed" if controls_enabled else "paused"))
                     elif key == ord("h"):
                         overlay.show_help = not overlay.show_help
+                    elif key == ord("f"):
+                        if face is None:
+                            try:
+                                face = FaceTracker(cfg.facing)
+                            except (FileNotFoundError, RuntimeError) as exc:
+                                log.error("%s", exc)
+                                overlay.notify("Facing check unavailable - run ./run.sh once")
+                                continue
+                        else:
+                            face.close()
+                            face = None
+                        overlay.notify("Only when facing the Mac" if face else "Facing check off")
                     # Closing the window with the red button ends the app.
                     if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
                         break
@@ -164,10 +195,24 @@ def run(cfg: AppConfig) -> int:
             log.info("snapshots saved in %s", cfg.snapshot_dir)
         cap.release()
         controller.stop()
+        if face is not None:
+            face.close()
+        if cfg.rehearse and tuner is not None:
+            print(rehearsal_report(tuner, engine, time.monotonic() - t_start))
         if cfg.show_window:
             cv2.destroyAllWindows()
             cv2.waitKey(1)
     return 0
+
+
+def rehearsal_report(tuner: HoldTuner, engine: GestureEngine, seconds: float) -> str:
+    total = sum(tuner.mistakes.values())
+    lines = [f"Rehearsal: {seconds / 60:.1f} min, {total} accidental trigger(s)."]
+    for action, n in tuner.mistakes.most_common():
+        lines.append(f"  {ACTION_NAMES[action]}: {n}, now needs a {engine.hold_for(action):.2f} s hold")
+    if not total:
+        lines.append("  Nothing would have fired by accident, so nothing changed.")
+    return "\n".join(lines)
 
 
 def parse_args(argv: list[str] | None = None) -> AppConfig:
@@ -195,6 +240,14 @@ def parse_args(argv: list[str] | None = None) -> AppConfig:
     p.add_argument("--pinch-min", type=float, help="pinch ratio mapped to 0%% (default 0.18)")
     p.add_argument("--pinch-max", type=float, help="pinch ratio mapped to 100%% (default 1.05)")
     p.add_argument("--cooldown", type=float, help="seconds between repeated actions (default 1.5)")
+    p.add_argument("--facing", action="store_true",
+                   help="ignore hands while your head is turned away (toggle with f)")
+    p.add_argument("--rehearse", type=float, metavar="MINUTES",
+                   help="work normally WITHOUT gesturing for this long; anything that would have "
+                        "fired is treated as a mistake and tuned out. Changes nothing on the Mac")
+    p.add_argument("--no-learn", action="store_true",
+                   help="don't adapt hold times to your corrections")
+    p.add_argument("--forget", action="store_true", help="discard learned hold times first")
     p.add_argument("--headless", action="store_true", help="no preview window (for testing)")
     p.add_argument("--max-seconds", type=float, help="quit automatically after N seconds")
     p.add_argument("--snapshot-dir", type=Path,
@@ -232,6 +285,20 @@ def parse_args(argv: list[str] | None = None) -> AppConfig:
     cfg.show_window = not a.headless
     cfg.max_seconds = a.max_seconds
     cfg.snapshot_dir = a.snapshot_dir
+    cfg.facing.enabled = a.facing
+    cfg.learning.enabled = not a.no_learn
+    if a.rehearse is not None:
+        if a.rehearse <= 0:
+            p.error("--rehearse needs a number of minutes greater than 0")
+        if a.no_learn:
+            p.error("--rehearse and --no-learn can't be combined")
+        cfg.rehearse = cfg.dry_run = True
+        cfg.max_seconds = a.rehearse * 60
+    elif a.dry_run:
+        cfg.learning.path = None       # a dry run leaves no trace
+    if a.forget:
+        with contextlib.suppress(FileNotFoundError):
+            LEARNED_PATH.unlink()
     return cfg
 
 

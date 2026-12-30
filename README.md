@@ -3,6 +3,21 @@
 Control your Mac's volume, mute and music with hand gestures in front of the
 built-in webcam. Built with Python, OpenCV and MediaPipe.
 
+Plenty of projects turn a hand shape into a volume change. This one works on
+the harder part: **telling a gesture you meant from one you didn't.**
+
+* **It learns from your corrections.** Undo something straight away and that
+  gesture needs a longer, more deliberate hold next time. It relaxes again as
+  you use it without undoing.
+* **It can rehearse with you.** Run `./run.sh --rehearse 5` and just work
+  normally. Anything that would have fired was an accident, so it tunes itself
+  to ignore it.
+* **It can ignore you when you turn away.** Press `f`, and hands don't count
+  while your head is turned from the Mac.
+
+Video is processed on your Mac and is never saved unless you ask for debug
+snapshots.
+
 | Gesture | Action |
 |---|---|
 | 🤏 **Pinch**: thumb + index, other fingers folded. Hold still about ¼ s until the panel turns green, then move. | **Volume, relative.** Start with the fingertips together and spread them: the volume rises by the amount you spread. Start apart and bring them together: it falls by the amount you close. Drop your hand to keep the level. |
@@ -24,7 +39,8 @@ should install, but nobody has checked them.
 Dependencies are pinned to the tested versions: direct ones in
 `requirements.txt`, the full set in `constraints.txt`. The MediaPipe model is
 pinned to a versioned URL (`float16/1`), and its SHA-256 is checked on every
-launch.
+launch. The face model used by `f` / `--facing` is pinned and checked the same
+way.
 
 ## Launching
 
@@ -40,7 +56,7 @@ Or double-click **`Launch Gesture Controller.command`** in Finder.
 On first run, `run.sh` does three things:
 1. creates a `.venv` virtual environment;
 2. installs the pinned dependencies;
-3. downloads the hand model to `models/` and checks its SHA-256.
+3. downloads the hand and face models to `models/` and checks their SHA-256.
 
 Later launches skip whatever is already done. Each step is safe to retry:
 
@@ -51,7 +67,7 @@ Later launches skip whatever is already done. Each step is safe to retry:
 * If `.venv` is missing its interpreter, or the interpreter no longer runs
   (for example, the Python it was built from was uninstalled), `.venv` is
   rebuilt.
-* The model is downloaded to a temporary `.part` file and only moved into place
+* Each model is downloaded to a temporary `.part` file and only moved into place
   if its checksum matches. A wrong checksum aborts setup and the file is
   deleted. An existing model that doesn't match is downloaded again.
 
@@ -67,7 +83,7 @@ source .venv/bin/activate
 python main.py
 ```
 
-**Keys in the window:** `q`/`Esc` quit · `space` pause or resume gesture control · `h` show or hide the gesture help.
+**Keys in the window:** `q`/`Esc` quit · `space` pause or resume gesture control · `f` only accept gestures while facing the Mac · `h` show or hide the gesture help.
 
 ### Camera selection
 
@@ -96,6 +112,36 @@ the app logs a warning listing the cameras it found and falls back to index 0.
 Launch from Terminal.app rather than from inside an IDE or another app's
 built-in terminal. Some host apps can't show the camera permission prompt.
 
+## Telling intent from accident
+
+**Learning from corrections** (on by default)
+* Every gesture starts with a 0.3 s hold (0.25 s for the volume pinch).
+* If an action is reversed within 4 s, the first one is treated as a mistake
+  and its hold becomes 1.5× longer, up to 3× the default. Mute and unmute
+  reverse each other; a second peace sign reverses the first.
+* Undoing a mute or unmute with the keyboard or menu bar counts too. Play/pause
+  is only noticed when you undo it with a gesture.
+* Each time you leave an action alone, 15% of the extra hold goes away.
+* The side panel shows any gesture that has a learned hold.
+* It can guess wrong: deliberately pausing for three seconds looks the same as
+  a mistake. The cost is a slightly longer hold that fades with use.
+* Volume pinches are only tuned by rehearsal, because there's no clear way to
+  tell a corrected volume from a second adjustment.
+
+**Rehearsal:** `./run.sh --rehearse 5` watches for five minutes and changes
+nothing on your Mac. Type, drink, scratch your nose, talk with your hands, but
+don't gesture on purpose. It ends with a report of what would have fired.
+
+**Facing check** (off by default): press `f` or start with `--facing`.
+* It uses head direction, not eye tracking. More than 40° away blocks gestures
+  until you're back within 30°.
+* If your hand covers your face, the last answer is kept. After 20 s with no
+  face at all, gestures are accepted again, so it can't lock you out.
+* If you mostly look at a second monitor far to one side, leave it off.
+
+What it learns is stored in `user_data/learned.json`: a few numbers, no images,
+ignored by git. `--forget` clears it and `--no-learn` turns learning off.
+
 ## How it behaves
 
 * **Palm vs back of hand.** The app compares the direction from the wrist to
@@ -115,7 +161,7 @@ built-in terminal. Some host apps can't show the camera permission prompt.
   running player (Spotify, then Music) is resumed. Neither app is ever
   launched for you.
 * **Guarding against accidental triggers:**
-  * a gesture must be held for 0.3 s before it fires;
+  * a gesture must be held for 0.3 s before it fires, or longer if learned;
   * it fires once per gesture: lower your hand to fire it again;
   * each action has a 1.5 s cooldown, plus a 0.8 s global cooldown between
     different actions;
@@ -151,6 +197,10 @@ built-in terminal. Some host apps can't show the camera permission prompt.
   --flip-palm         swap palm/back detection if mute and unmute are reversed
   --cooldown S        seconds between repeated actions (default 1.5)
   --players LIST      players in priority order (default Spotify,Music)
+  --facing            ignore hands while your head is turned away (f toggles)
+  --rehearse MINUTES  work normally; tune out whatever would have fired by accident
+  --no-learn          keep fixed hold times
+  --forget            discard learned hold times
   --dry-run           recognise gestures but don't change anything
   --no-mirror         don't mirror the preview
   --snapshot-dir DIR  save an annotated frame whenever a gesture fires (debugging)
@@ -176,6 +226,8 @@ gesture_controller/
   cameras.py     find the built-in camera's OpenCV index by name
   tracker.py     MediaPipe HandLandmarker wrapper (VIDEO mode)
   gestures.py    stateless per-frame pose classification + palm orientation
+  intent.py      learns hold times from corrections and rehearsal
+  attention.py   head-direction check (MediaPipe FaceLandmarker)
   engine.py      hold/cooldown/latching state machine, volume mode, mappings
   smoothing.py   One-Euro filter + slew limiter with rollback history
   coreaudio.py   ctypes CoreAudio volume/mute
@@ -236,6 +288,11 @@ These tests don't touch the webcam, the system volume, or Spotify/Music.
   * relative volume: raising and lowering, gain, ratchet at the limits, slew
     limiting, jitter suppression, release rollback;
   * absolute mode with soft takeover.
+* **Intent tests (`test_intent.py`)** use the same synthetic hands and a
+  pretend mute state. They cover corrections by gesture and by keyboard, late
+  reversals, actions that did nothing, the cap, relaxing, saving and damaged
+  files, rehearsal, and the facing check's rules. They say nothing about how
+  often real accidents happen or how accurate the head angle is.
 * **Camera tests (`test_cameras.py`)** check name-based camera selection
   against a canned `system_profiler` listing, including an iPhone sorting
   first.
@@ -270,7 +327,14 @@ one person, the following was observed:
 | Relative pinch volume, both directions, with the CoreAudio backend | ✅ |
 | Clean install: `./run.sh --setup-only` in a fresh copy (real pip install of the pinned versions, real model download, checksum verified, model loads) | ✅ |
 
+The app loop was also run in dry-run mode with **sample photos standing in for
+the camera** and the real MediaPipe models: a peace-sign photo fired, a quick
+repeat was learned from, and rehearsal reported and tuned out its triggers.
+
 **Not yet tested on real hardware:**
+* **learning, rehearsal and the facing check** with a live person. In
+  particular, the 40°/30° head angles have only been checked on a
+  forward-facing photo, not on a turned head;
 * Apple **Music** (only Spotify was used);
 * the **osascript fallback** for volume and mute (CoreAudio was always
   available);
